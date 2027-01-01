@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>tickit — small promises, ticked daily</title>
+<meta name="theme-color" content="#57a773">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Patrick+Hand&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#fffef9;--ink:#3d4a42;--muted:#829186;--line:#e3efe4;
+  --g3:#2f7d4f;--g2:#57a773;--g1:#a8d5b5;--g0:#eef3ee;--accent:#f2c14e;
+  --card:#ffffff;--shadow:0 10px 30px rgba(63,98,74,.10);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:'Patrick Hand',system-ui,sans-serif;color:var(--ink);
+  background:var(--paper);background-image:radial-gradient(rgba(130,175,145,.20) 1.2px,transparent 1.3px);
+  background-size:22px 22px;min-height:100dvh}
+main{max-width:520px;margin:0 auto;padding:20px 16px 110px}
+.logo{font-family:Caveat,cursive;font-weight:700;font-size:46px;line-height:.9;color:#2e4a3a}
+.logo .tick{color:var(--g2)}
+.tagline{color:var(--muted);margin-top:2px}
+h1{font-family:Caveat,cursive;font-size:38px;line-height:1;margin:18px 0 4px;color:#2e4a3a}
+h2{font-family:Caveat,cursive;font-size:30px;margin:22px 0 8px;color:#2e4a3a}
+.sub{color:var(--muted)}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:24px 28px 22px 30px/28px 22px 30px 24px;
+  padding:16px;box-shadow:var(--shadow);margin:12px 0}
+label{display:block;margin:14px 0 6px;color:var(--muted)}
+input,textarea,select{width:100%;font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);
+  border-radius:16px;padding:13px 14px;outline:none}
+input:focus,textarea:focus,select:focus{border-color:var(--g2)}
+.btn{font:inherit;border:0;cursor:pointer;border-radius:999px;padding:13px 20px;background:var(--g2);color:#fff;
+  box-shadow:0 6px 16px rgba(87,167,115,.30)}
+.btn:active{transform:scale(.98)}
+.btn.secondary{background:#eef6ef;color:#2e4a3a;box-shadow:none;border:1.5px solid var(--line)}
+.btn.wide{width:100%;margin-top:16px;font-size:18px}
+.note{font-size:14px;color:var(--muted);margin-top:10px}
+.progress{height:14px;background:var(--g0);border-radius:999px;overflow:hidden;border:1px solid var(--line)}
+.progress>div{height:100%;background:linear-gradient(90deg,var(--g1),var(--g2));border-radius:999px;transition:width .35s}
+.habit-head{display:flex;align-items:center;gap:10px}
+.icon{font-size:28px;width:48px;height:48px;display:grid;place-items:center;background:#f3faf4;border:1.5px dashed #cfe6d4;border-radius:50%}
+.habit-name{font-family:Caveat,cursive;font-size:30px;line-height:1;color:#2e4a3a}
+.vis{color:var(--muted);font-size:14px}
+.options{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.opt{font:inherit;cursor:pointer;border:1.5px solid var(--line);background:#fff;border-radius:16px;padding:10px 4px;color:var(--muted)}
+.opt.sel{color:#fff;border-color:transparent}
+.opt.sel.s3{background:var(--g3)}.opt.sel.s2{background:var(--g2)}.opt.sel.s1{background:var(--g1);color:#2e4a3a}.opt.sel.s0{background:#b9c4bb}
+.rest{margin-top:8px;width:100%}
+.rest.sel{background:#fff0bd;color:#8a6d2f;border-color:#f2d98c}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:10px}
+.dow{text-align:center;color:var(--muted);font-size:13px}
+.day{aspect-ratio:1;border-radius:12px 14px 11px 15px/14px 11px 15px 12px;border:1.5px solid var(--line);
+  display:grid;place-items:center;background:#fff;font-size:14px;cursor:pointer;padding:0;font:inherit;color:var(--muted)}
+.day.s3{background:var(--g3);color:#fff;border-color:transparent}
+.day.s2{background:var(--g2);color:#fff;border-color:transparent}
+.day.s1{background:var(--g1);color:#2e4a3a;border-color:transparent}
+.day.s0{background:var(--g0)}
+.day.restday{background:#fff7dd;border-style:dashed;color:#8a6d2f}
+.day.today{outline:2px solid var(--accent);outline-offset:1px}
+.day.blank{border:0;background:transparent;cursor:default}
+.stats{display:flex;gap:10px}.stat{flex:1;text-align:center;background:#f7fbf7;border:1.5px solid var(--line);border-radius:18px;padding:10px}
+.stat b{font-family:Caveat,cursive;font-size:30px;display:block;color:#2e4a3a}
+.member{display:flex;align-items:center;gap:12px}
+.avatar{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-family:Caveat,cursive;font-size:26px;background:#eaf5ec;color:#2e4a3a;border:1.5px dashed #cfe6d4}
+.cheer{margin-left:auto}
+.templates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tpl{font:inherit;text-align:left;cursor:pointer;background:#fff;border:1.5px solid var(--line);border-radius:20px;padding:14px;color:var(--ink)}
+.tpl.sel{border-color:var(--g2);background:#f0f8f1;box-shadow:0 6px 16px rgba(87,167,115,.18)}
+.tpl .icon{margin-bottom:8px}
+.tpl b{font-family:Caveat,cursive;font-size:24px;display:block;color:#2e4a3a}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;width:min(500px,calc(100% - 24px));
+  background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border:1.5px solid var(--line);border-radius:999px;
+  display:flex;padding:6px;box-shadow:var(--shadow);z-index:5}
+nav button{flex:1;font:inherit;border:0;background:transparent;padding:10px 4px;border-radius:999px;color:var(--muted);cursor:pointer}
+nav button.sel{background:#eaf5ec;color:#2e4a3a}
+.row{display:flex;gap:10px;align-items:center}.row>*{flex:1}
+.monthbar{display:flex;align-items:center;justify-content:space-between}
+.monthbar button{font:inherit;border:1.5px solid var(--line);background:#fff;border-radius:999px;width:42px;height:42px;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%) translateY(20px);background:#2e4a3a;color:#fff;
+  padding:10px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:.25s;z-index:9;max-width:90%;text-align:center}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.sticker{display:inline-block;background:#fff0bd;color:#8a6d2f;border-radius:999px;padding:2px 12px;transform:rotate(-2deg);font-family:Caveat,cursive;font-size:20px}
+.hidden{display:none!important}
+@media (prefers-color-scheme:dark){
+  :root{--paper:#1d2420;--ink:#eef4ef;--muted:#a9b8ad;--line:#3c4c40;--card:#242b26;--g0:#2c362f}
+  .logo,h1,h2,.habit-name,.stat b,.tpl b{color:#e9f4ec}
+  input,textarea,select,.opt,.day,.tpl,.monthbar button{background:#242b26;color:var(--ink)}
+  .icon,.avatar,nav button.sel{background:#2c3a30}
+  nav{background:rgba(36,43,38,.94)}
+  .stat{background:#242b26}.btn.secondary{background:#2c3a30;color:#e9f4ec}
+}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+/* tickit prototype v0.1 — local-first demo.
+   Data schema is versioned (tickit.v1) so future UI versions migrate, never wipe.
+   Real accounts/sync come next via Supabase; passwords are NEVER stored here. */
+const KEY="tickit.v1";
+const TEMPLATES=[
+ {id:"sleep",name:"Good sleep",icon:"☾",labels:["Bad","Poor","Okay","Great"]},
+ {id:"steps",name:"10,000 steps",icon:"👟",labels:["Under 5k","5k+","7.5k+","10k+"]},
+ {id:"gym",name:"Gym",icon:"🏋️",labels:["Skipped","Walk","Light","Full"],rest:true},
+ {id:"food",name:"Clean food",icon:"🥗",labels:["Off track","Mixed","Mostly","Clean"]},
+ {id:"walk",name:"Morning walk",icon:"🌿",labels:["Missed","Short","Good","Long"]},
+ {id:"yoga",name:"Yoga / stretch",icon:"🧘",labels:["Missed","5 min","15 min","Full"]},
+ {id:"water",name:"Water",icon:"💧",labels:["Low","Some","Good","Great"]},
+ {id:"reading",name:"Reading",icon:"📖",labels:["Missed","Few pages","Good","Deep"]},
+ {id:"meditation",name:"Meditation / prayer",icon:"🪷",labels:["Missed","Brief","Good","Deep"]},
+ {id:"dinner",name:"Early dinner",icon:"🌙",labels:["Late","A bit late","On time","Early"]},
+ {id:"sugar",name:"No sugar",icon:"🍬",labels:["Lots","Some","Little","None"]},
+ {id:"study",name:"Study",icon:"✏️",labels:["Missed","A little","Good","Deep"]},
+ {id:"screen",name:"Screen-free hour",icon:"📵",labels:["Missed","20 min","40 min","1 hour"]},
+ {id:"medicine",name:"Medicine / vitamins",icon:"💊",labels:["Missed","Late","Taken","On time"]},
+ {id:"gratitude",name:"Gratitude",icon:"🌼",labels:["Missed","One line","Three things","Journaled"]}
+];
+const SAMPLE_FAMILY=[
+ {id:"mom",name:"Mom",habit:"Morning walk",week:"5 of 7 this week",cheers:2},
+ {id:"dad",name:"Dad",habit:"Vitamins",week:"6 of 7 this week",cheers:1},
+ {id:"brother",name:"Brother",habit:"Reading",week:"3 of 5 this week",cheers:0}
+];
+let state=load();
+let view="today";
+let monthCursor=new Date(); monthCursor.setDate(1);
+let picked=new Set(["sleep","steps","gym","food"]);
+
+function load(){
+  try{const raw=localStorage.getItem(KEY); if(raw) return JSON.parse(raw);}catch(e){}
+  return {version:1,user:null,habits:[],entries:{},notes:{},cheers:{}};
+}
+function save(){localStorage.setItem(KEY,JSON.stringify(state));}
+function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function todayISO(){return iso(new Date());}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.classList.add("show");
+  clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2200);}
+function activeHabits(){return state.habits.filter(h=>!h.archived);}
+function entry(habitId,date){return (state.entries[habitId]||{})[date];}
+function setEntry(habitId,date,val){
+  if(!state.entries[habitId])state.entries[habitId]={};
+  if(val===null)delete state.entries[habitId][date]; else state.entries[habitId][date]=val;
+  save();
+}
+const VIS={private:"only me",summary:"family sees weekly count",calendar:"family sees full calendar"};
+
+function header(){
+  return `<div class="logo">tick<span class="tick">✓</span>it</div>
+          <div class="tagline">small promises, ticked daily ~</div>`;
+}
+function nav(){
+  const tabs=[["today","today"],["month","my month"],["family","family"],["me","me"]];
+  return `<nav>${tabs.map(([id,label])=>`<button class="${view===id?"sel":""}" onclick="go('${id}')">${label}</button>`).join("")}</nav>`;
+}
+function go(v){view=v;render();window.scrollTo(0,0);}
+
+function render(){
+  const app=document.getElementById("app");
+  if(!state.user){app.innerHTML=welcomeHTML();return;}
+  if(state.habits.length===0){app.innerHTML=pickerHTML();return;}
+  let body="";
+  if(view==="today")body=todayHTML();
+  else if(view==="month")body=monthHTML();
+  else if(view==="family")body=familyHTML();
+  else body=meHTML();
+  app.innerHTML=header()+body+nav();
+}
+
+/* ---------- welcome / prototype login ---------- */
+function welcomeHTML(){
+  return `${header()}
+  <h1>hi, welcome to your<br>little journal</h1>
+  <p class="sub">Log your small promises in ten seconds, watch your month turn green, and let family cheer you on — gently.</p>
+  <div class="card">
+    <label for="name">your name</label>
+    <input id="name" autocomplete="name" placeholder="Shatakshi">
+    <label for="username">username</label>
+    <input id="username" autocomplete="username" placeholder="shatakshi">
+    <label for="password">password</label>
+    <input id="password" type="password" autocomplete="new-password" placeholder="a simple passphrase">
+    <button class="btn wide" onclick="createUser()">start ticking →</button>
+    <p class="note">Prototype note: this demo saves only on this device and never stores your password. Real username + password accounts arrive with the Supabase step.</p>
+  </div>
+  <p class="note">Private by default. Family sees only what you choose. Notes are always only yours.</p>`;
+}
+function createUser(){
+  const name=document.getElementById("name").value.trim();
+  const username=document.getElementById("username").value.trim();
+  if(!name||!username){toast("Add your name and a username first ~");return;}
+  state.user={name,username};save();render();
+}
+
+/* ---------- habit picker ---------- */
+function pickerHTML(){
+  return `${header()}
+  <h1>what are your<br>small promises, ${esc(state.user.name.split(" ")[0])}?</h1>
+  <p class="sub">Pick a few to start — 3 to 5 is plenty. One by one, not everything at once. You can change these anytime.</p>
+  <div class="templates" style="margin-top:14px">
+    ${TEMPLATES.map(t=>`<button class="tpl ${picked.has(t.id)?"sel":""}" onclick="togglePick('${t.id}')">
+      <span class="icon">${t.icon}</span><b>${t.name}</b>
+      <span class="sub">${picked.has(t.id)?"✓ picked":"tap to pick"}</span></button>`).join("")}
+  </div>
+  <div class="card">
+    <label for="custom">or add your own promise</label>
+    <div class="row"><input id="custom" placeholder="e.g. call mom">
+    <button class="btn secondary" style="flex:0 0 auto" onclick="addCustomPick()">add</button></div>
+    <div id="customList" class="note"></div>
+  </div>
+  <button class="btn wide" onclick="finishPicking()">these are my promises →</button>`;
+}
+let customPicks=[];
+function togglePick(id){picked.has(id)?picked.delete(id):picked.add(id);render();}
+function addCustomPick(){
+  const el=document.getElementById("custom");const name=el.value.trim();if(!name)return;
+  customPicks.push(name);el.value="";
+  document.getElementById("customList").textContent="Added: "+customPicks.join(", ");
+}
+function finishPicking(){
+  const chosen=TEMPLATES.filter(t=>picked.has(t.id));
+  if(chosen.length+customPicks.length===0){toast("Pick at least one small promise ~");return;}
+  state.habits=chosen.map(t=>({id:t.id+"-"+Date.now(),name:t.name,icon:t.icon,labels:t.labels,rest:!!t.rest,visibility:"private",archived:false}));
+  customPicks.forEach((name,i)=>state.habits.push({id:"custom-"+Date.now()+"-"+i,name,icon:"✿",
+    labels:["Missed","A little","Mostly","Done"],rest:false,visibility:"private",archived:false}));
+  save();view="today";render();toast("Your journal is ready 🌿");
+}
+
+/* ---------- today ---------- */
+function todayHTML(){
+  const habits=activeHabits();const date=todayISO();
+  const done=habits.filter(h=>entry(h.id,date)!==undefined).length;
+  const pct=habits.length?Math.round(done/habits.length*100):0;
+  const nice=new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"});
+  return `<h1>hi ${esc(state.user.name.split(" ")[0])}!</h1>
+  <p class="sub">${nice} · ${habits.length} small promise${habits.length===1?"":"s"}</p>
+  <div class="card"><div class="row" style="margin-bottom:8px">
+    <span>${done} of ${habits.length} ticked ${done===habits.length&&habits.length?"— all done, quietly proud 🌿":""}</span>
+    <span style="text-align:right" class="sub">${pct}%</span></div>
+    <div class="progress"><div style="width:${pct}%"></div></div></div>
+  ${habits.map(h=>habitCardHTML(h,date)).join("")}
+  <div class="card"><label for="note" style="margin-top:0">a line about today <span class="sticker">only me</span></label>
+    <textarea id="note" rows="2" placeholder="optional, always private…" onchange="saveNote(this.value)">${esc(state.notes[date]||"")}</textarea></div>
+  <p class="note">Mostly counts. A light-green day is information, not failure.</p>`;
+}
+function habitCardHTML(h,date){
+  const val=entry(h.id,date);
+  return `<div class="card">
+    <div class="habit-head"><span class="icon">${h.icon}</span>
+      <div><div class="habit-name">${esc(h.name)}</div><div class="vis">${VIS[h.visibility]}</div></div></div>
+    <div class="options">
+      ${[0,1,2,3].map(s=>`<button class="opt s${s} ${val===s?"sel":""}" onclick="logScore('${h.id}',${s})">${esc(h.labels[s])}</button>`).join("")}
+    </div>
+    ${h.rest?`<button class="opt rest ${val==="rest"?"sel":""}" onclick="logScore('${h.id}','rest')">rest day — part of the plan</button>`:""}
+  </div>`;
+}
+function logScore(habitId,val){
+  const date=todayISO();
+  setEntry(habitId,date,entry(habitId,date)===val?null:val);
+  render();
+}
+function saveNote(v){state.notes[todayISO()]=v;save();toast("Saved — only you can see this");}
+
+/* ---------- month ---------- */
+function monthHTML(){
+  const y=monthCursor.getFullYear(),m=monthCursor.getMonth();
+  const title=monthCursor.toLocaleDateString("en-IN",{month:"long",year:"numeric"});
+  return `<div class="monthbar"><button onclick="moveMonth(-1)">‹</button><h1 style="margin:0">${title}</h1>
+    <button onclick="moveMonth(1)">›</button></div>
+  <p class="sub">Tap a day to fix or fill it. Darker green, better day.</p>
+  ${activeHabits().map(h=>calendarHTML(h,y,m)).join("")}`;
+}
+function moveMonth(d){monthCursor.setMonth(monthCursor.getMonth()+d);render();}
+function calendarHTML(h,y,m){
+  const first=new Date(y,m,1);const days=new Date(y,m+1,0).getDate();
+  const lead=(first.getDay()+6)%7;const today=todayISO();
+  let cells=["Mo","Tu","We","Th","Fr","Sa","Su"].map(d=>`<div class="dow">${d}</div>`).join("");
+  for(let i=0;i<lead;i++)cells+=`<div class="day blank"></div>`;
+  let logged=0,good=0;
+  for(let d=1;d<=days;d++){
+    const date=iso(new Date(y,m,d));const val=entry(h.id,date);
+    if(val!==undefined){logged++;if(val===2||val===3||val==="rest")good++;}
+    const cls=val==="rest"?"restday":(val!==undefined?"s"+val:"");
+    cells+=`<button class="day ${cls} ${date===today?"today":""}" title="${date}"
+      onclick="cycleDay('${h.id}','${date}')">${val==="rest"?"–":d}</button>`;
+  }
+  const pct=logged?Math.round(good/logged*100):0;
+  return `<div class="card"><div class="habit-head"><span class="icon">${h.icon}</span>
+    <div><div class="habit-name">${esc(h.name)}</div><div class="vis">${VIS[h.visibility]}</div></div></div>
+    <div class="grid">${cells}</div>
+    <div class="stats" style="margin-top:12px">
+      <div class="stat"><b>${logged}</b>days ticked</div>
+      <div class="stat"><b>${good}</b>good days</div>
+      <div class="stat"><b>${pct}%</b>mostly or better</div>
+    </div></div>`;
+}
+function cycleDay(habitId,date){
+  if(date>todayISO()){toast("That day hasn't happened yet ~");return;}
+  const habit=state.habits.find(h=>h.id===habitId);
+  const order=habit&&habit.rest?[3,2,1,0,"rest",null]:[3,2,1,0,null];
+  const cur=entry(habitId,date);
+  const next=order[(order.indexOf(cur===undefined?null:cur)+1)%order.length];
+  setEntry(habitId,date,next);render();
+}
+
+/* ---------- family ---------- */
+function familyHTML(){
+  const shared=activeHabits().filter(h=>h.visibility!=="private");
+  return `<h1>family circle</h1>
+  <p class="sub">Only shared summaries appear here. Notes and private habits never leave you. No leaderboard, just cheers.</p>
+  <div class="card"><div class="habit-name">what family sees from you</div>
+    ${shared.length?shared.map(h=>`<p>🌿 ${esc(h.name)} — ${VIS[h.visibility]}</p>`).join("")
+      :`<p class="sub">Nothing yet — every habit is "only me". Change that anytime in the me tab.</p>`}
+  </div>
+  <h2>your people <span class="sticker">sample</span></h2>
+  ${SAMPLE_FAMILY.map(p=>{
+    const cheers=(state.cheers[p.id]||0)+p.cheers;
+    return `<div class="card member"><span class="avatar">${p.name[0]}</span>
+      <div><div class="habit-name">${p.name}</div>
+      <div class="vis">${p.habit} · ${p.week}</div>
+      <div class="vis">${cheers} cheer${cheers===1?"":"s"} this week</div></div>
+      <button class="btn secondary cheer" onclick="cheer('${p.id}','${p.name}')">♡ cheer</button></div>`;
+  }).join("")}
+  <p class="note">Sample family for the prototype — real circles arrive with accounts + invites, so mom, dad, brother and your husband each get their own journal.</p>`;
+}
+function cheer(id,name){
+  state.cheers[id]=(state.cheers[id]||0)+1;save();render();
+  toast("Cheer sent to "+name+" ♡");
+}
+
+/* ---------- me ---------- */
+function meHTML(){
+  return `<h1>me</h1>
+  <p class="sub">${esc(state.user.name)} · @${esc(state.user.username)}</p>
+  <h2>my promises</h2>
+  ${activeHabits().map(h=>`<div class="card">
+    <div class="habit-head"><span class="icon">${h.icon}</span><div class="habit-name">${esc(h.name)}</div></div>
+    <label>who can see this?</label>
+    <select onchange="setVis('${h.id}',this.value)">
+      ${Object.keys(VIS).map(k=>`<option value="${k}" ${h.visibility===k?"selected":""}>${VIS[k]}</option>`).join("")}
+    </select>
+    <button class="btn secondary" style="margin-top:10px" onclick="archiveHabit('${h.id}')">archive (history stays safe)</button>
+  </div>`).join("")}
+  <div class="card"><label for="newHabit" style="margin-top:0">add a promise</label>
+    <div class="row"><input id="newHabit" placeholder="e.g. tennis practice">
+    <button class="btn" style="flex:0 0 auto" onclick="addHabit()">add</button></div></div>
+  <h2>your data</h2>
+  <div class="card">
+    <p class="sub">Your entries are yours. Export them anytime; upgrades will never wipe your history.</p>
+    <div class="row"><button class="btn secondary" onclick="exportData()">export JSON</button>
+    <button class="btn secondary" onclick="resetDemo()">reset prototype</button></div>
+  </div>`;
+}
+function setVis(id,v){const h=state.habits.find(x=>x.id===id);if(h){h.visibility=v;save();toast("Visibility updated");render();}}
+function archiveHabit(id){const h=state.habits.find(x=>x.id===id);if(h){h.archived=true;save();render();toast("Archived — history kept safe");}}
+function addHabit(){
+  const el=document.getElementById("newHabit");const name=el.value.trim();if(!name)return;
+  state.habits.push({id:"custom-"+Date.now(),name,icon:"✿",labels:["Missed","A little","Mostly","Done"],rest:false,visibility:"private",archived:false});
+  save();render();toast("Promise added 🌿");
+}
+function exportData(){
+  const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+  a.download="tickit-export.json";a.click();URL.revokeObjectURL(a.href);
+}
+function resetDemo(){
+  if(confirm("Reset the prototype on this device? Exported data stays yours.")){
+    localStorage.removeItem(KEY);state=load();view="today";picked=new Set(["sleep","steps","gym","food"]);customPicks=[];render();
+  }
+}
+render();
+</script>
+</body>
+</html>
