@@ -1,0 +1,97 @@
+rules_version = '2';
+
+// tickit Firestore security rules — privacy enforced in the database.
+// Model:
+//   users/{uid}                 profile (name, username, circleId)
+//   users/{uid}/habits/{id}     own habits, visibility: private|summary|calendar
+//   users/{uid}/entries/{id}    id = habitId_YYYY-MM-DD, score 0-3 or "rest"
+//   users/{uid}/weekly/{weekId} aggregate counts for summary visibility
+//   users/{uid}/notes/{date}    private day notes — owner only, always
+//   circles/{circleId}          name, ownerId, memberIds[], inviteCode
+//   inviteCodes/{code}          { circleId } — join lookup for signed-in users
+//   cheers/{id}                 fromUid, toUid, habitId, preset, week, createdAt
+//   usernames/{username}        { uid } — username claim check
+// Auth email is deterministic: username@users.tickit.app (never shown in UI).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function myCircle() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.circleId;
+    }
+    function sameCircle(uid) {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(uid)).data.circleId == myCircle();
+    }
+
+    // Username claim: readable to check availability; only owner claims own.
+    match /usernames/{username} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Invite code lookup: signed-in users may resolve a code they were given.
+    match /inviteCodes/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+
+    match /users/{uid} {
+      // Circle members see names; profiles hold no sensitive data.
+      allow read: if isOwner(uid) || sameCircle(uid);
+      allow write: if isOwner(uid);
+
+      match /habits/{habitId} {
+        allow read: if isOwner(uid)
+          || (sameCircle(uid) && resource.data.visibility in ['summary', 'calendar']);
+        allow write: if isOwner(uid);
+      }
+
+      match /entries/{entryId} {
+        // Daily detail only for owner, or circle when habit visibility=calendar.
+        // Summary visibility is served from weekly aggregates, not entries.
+        allow read: if isOwner(uid)
+          || (sameCircle(uid)
+              && get(/databases/$(database)/documents/users/$(uid)/habits/$(resource.data.habitId)).data.visibility == 'calendar');
+        allow write: if isOwner(uid);
+      }
+
+      match /weekly/{weekId} {
+        allow read: if isOwner(uid) || sameCircle(uid);
+        allow write: if isOwner(uid);
+      }
+
+      match /notes/{date} {
+        allow read, write: if isOwner(uid);
+      }
+    }
+
+    match /circles/{circleId} {
+      // Join flow: resolve inviteCodes/{code} first, then memberIds-only
+      // update below adds the joiner; after that this read succeeds.
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      // Joining/leaving changes memberIds only; owner edits the rest.
+      allow update: if signedIn()
+        && (resource.data.ownerId == request.auth.uid
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds']));
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /cheers/{cheerId} {
+      allow read: if signedIn()
+        && (resource.data.toUid == request.auth.uid
+            || resource.data.fromUid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.fromUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Everything else: denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

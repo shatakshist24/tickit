@@ -95,12 +95,31 @@ nav button.sel{background:#eaf5ec;color:#2e4a3a}
 <body>
 <main id="app"></main>
 <div class="toast" id="toast"></div>
-<script>
-"use strict";
-/* tickit prototype v0.1 — local-first demo.
-   Data schema is versioned (tickit.v1) so future UI versions migrate, never wipe.
-   Real accounts/sync come next via Supabase; passwords are NEVER stored here. */
-const KEY="tickit.v1";
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+         signOut, onAuthStateChanged, setPersistence, browserLocalPersistence }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection,
+         getDocs, addDoc, query, where, arrayUnion, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAmwD3nQtEUsh_pMrV4w6UPNIN1fLASozI",
+  authDomain: "tickit-9f82e.firebaseapp.com",
+  projectId: "tickit-9f82e",
+  storageBucket: "tickit-9f82e.firebasestorage.app",
+  messagingSenderId: "480503962895",
+  appId: "1:480503962895:web:b25f7a6668365e67b8b27a"
+};
+const fbApp = initializeApp(firebaseConfig);
+const auth = getAuth(fbApp);
+const db = getFirestore(fbApp);
+setPersistence(auth, browserLocalPersistence).catch(()=>{});
+
+/* tickit v0.2 — real accounts + sync via Firebase (Spark free).
+   Username+password login; auth email is username@users.tickit.app behind
+   the scenes. Data model versioned; UI upgrades never wipe history. */
 const TEMPLATES=[
  {id:"sleep",name:"Good sleep",icon:"☾",labels:["Bad","Poor","Okay","Great"]},
  {id:"steps",name:"10,000 steps",icon:"👟",labels:["Under 5k","5k+","7.5k+","10k+"]},
@@ -118,85 +137,245 @@ const TEMPLATES=[
  {id:"medicine",name:"Medicine / vitamins",icon:"💊",labels:["Missed","Late","Taken","On time"]},
  {id:"gratitude",name:"Gratitude",icon:"🌼",labels:["Missed","One line","Three things","Journaled"]}
 ];
-const SAMPLE_FAMILY=[
- {id:"mom",name:"Mom",habit:"Morning walk",week:"5 of 7 this week",cheers:2},
- {id:"dad",name:"Dad",habit:"Vitamins",week:"6 of 7 this week",cheers:1},
- {id:"brother",name:"Brother",habit:"Reading",week:"3 of 5 this week",cheers:0}
-];
-let state=load();
-let view="today";
-let monthCursor=new Date(); monthCursor.setDate(1);
-let picked=new Set(["sleep","steps","gym","food"]);
-
-function load(){
-  try{const raw=localStorage.getItem(KEY); if(raw) return JSON.parse(raw);}catch(e){}
-  return {version:1,user:null,habits:[],entries:{},notes:{},cheers:{}};
-}
-function save(){localStorage.setItem(KEY,JSON.stringify(state));}
-function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
-function todayISO(){return iso(new Date());}
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.classList.add("show");
-  clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2200);}
-function activeHabits(){return state.habits.filter(h=>!h.archived);}
-function entry(habitId,date){return (state.entries[habitId]||{})[date];}
-function setEntry(habitId,date,val){
-  if(!state.entries[habitId])state.entries[habitId]={};
-  if(val===null)delete state.entries[habitId][date]; else state.entries[habitId][date]=val;
-  save();
-}
 const VIS={private:"only me",summary:"family sees weekly count",calendar:"family sees full calendar"};
 
-function header(){
-  return `<div class="logo">tick<span class="tick">✓</span>it</div>
-          <div class="tagline">small promises, ticked daily ~</div>`;
+let me=null;            // {uid,name,username,circleId}
+let circle=null;        // {id,name,ownerId,memberIds,inviteCode}
+let habits=[];          // own habits
+let entries={};         // habitId -> {date: score|"rest"}
+let notes={};           // date -> text (private)
+let family=[];          // [{uid,name,shared:[{habit,weekText}]}]
+let cheersReceived=0;
+let view="today", authMode="signup", busy=false, loading=true;
+let monthCursor=new Date(); monthCursor.setDate(1);
+let picked=new Set(["sleep","steps","gym","food"]), customPicks=[];
+
+const $=id=>document.getElementById(id);
+function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function todayISO(){return iso(new Date());}
+function weekId(d=new Date()){const x=new Date(d);const day=(x.getDay()+6)%7;x.setDate(x.getDate()-day);return iso(x);}
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");
+  clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("show"),2600);}
+function activeHabits(){return habits.filter(h=>!h.archived);}
+function entry(habitId,date){return (entries[habitId]||{})[date];}
+function usernameEmail(u){return u.trim().toLowerCase()+"@users.tickit.app";}
+function makeInviteCode(){const c="abcdefghjkmnpqrstuvwxyz23456789";let s="";
+  for(let i=0;i<6;i++)s+=c[Math.floor(Math.random()*c.length)];return s;}
+
+/* ---------------- auth ---------------- */
+onAuthStateChanged(auth, async user=>{
+  loading=true;render();
+  if(!user){me=null;circle=null;habits=[];entries={};notes={};family=[];loading=false;render();return;}
+  try{ await loadAccount(user); }
+  catch(e){ console.error(e); toast("Couldn't load your journal — check connection and reopen"); }
+  loading=false;render();
+});
+
+async function loadAccount(user){
+  const uid=user.uid;
+  const profSnap=await getDoc(doc(db,"users",uid));
+  if(!profSnap.exists()){
+    const pending=JSON.parse(sessionStorage.getItem("tickit.pending")||"{}");
+    const name=pending.name||"friend";
+    const username=(pending.username||user.email.split("@")[0]).toLowerCase();
+    let circleId;
+    if(pending.invite){
+      const inv=await getDoc(doc(db,"inviteCodes",pending.invite.trim().toLowerCase()));
+      if(!inv.exists()) throw new Error("invite-not-found");
+      circleId=inv.data().circleId;
+      await setDoc(doc(db,"users",uid),{name,username,circleId,createdAt:serverTimestamp()});
+      await updateDoc(doc(db,"circles",circleId),{memberIds:arrayUnion(uid)});
+    }else{
+      const code=makeInviteCode();
+      const cref=doc(collection(db,"circles"));
+      circleId=cref.id;
+      await setDoc(doc(db,"users",uid),{name,username,circleId,createdAt:serverTimestamp()});
+      await setDoc(cref,{name:name.split(" ")[0]+"'s circle",ownerId:uid,memberIds:[uid],
+        inviteCode:code,createdAt:serverTimestamp()});
+      await setDoc(doc(db,"inviteCodes",code),{circleId,createdAt:serverTimestamp()});
+    }
+    await setDoc(doc(db,"usernames",username),{uid}).catch(()=>{});
+    sessionStorage.removeItem("tickit.pending");
+  }
+  const prof=(await getDoc(doc(db,"users",uid))).data();
+  me={uid,...prof};
+  const cSnap=await getDoc(doc(db,"circles",me.circleId));
+  circle=cSnap.exists()?{id:cSnap.id,...cSnap.data()}:null;
+
+  const hSnap=await getDocs(collection(db,"users",uid,"habits"));
+  habits=hSnap.docs.map(d=>({id:d.id,...d.data()}));
+  const eSnap=await getDocs(collection(db,"users",uid,"entries"));
+  entries={};
+  eSnap.docs.forEach(d=>{const e=d.data();
+    if(!entries[e.habitId])entries[e.habitId]={};
+    entries[e.habitId][e.date]=e.score;});
+  const nSnap=await getDocs(collection(db,"users",uid,"notes"));
+  notes={}; nSnap.docs.forEach(d=>notes[d.id]=d.data().text||"");
+
+  await maybeImportPrototype(uid);
+  await loadFamily();
+  const wk=weekId();
+  const chSnap=await getDocs(query(collection(db,"cheers"),
+    where("toUid","==",uid),where("week","==",wk))).catch(()=>null);
+  cheersReceived=chSnap?chSnap.size:0;
 }
+
+/* One-time import of v0.1 local prototype data, so nothing is ever lost. */
+async function maybeImportPrototype(uid){
+  if(habits.length>0) return;
+  let raw; try{raw=localStorage.getItem("tickit.v1");}catch(e){}
+  if(!raw) return;
+  const old=JSON.parse(raw);
+  if(!old.habits||!old.habits.length) return;
+  for(const h of old.habits){
+    await setDoc(doc(db,"users",uid,"habits",h.id),h);
+    habits.push(h);
+    const per=old.entries[h.id]||{};
+    entries[h.id]={...per};
+    for(const [date,score] of Object.entries(per))
+      await setDoc(doc(db,"users",uid,"entries",h.id+"_"+date),{habitId:h.id,date,score});
+  }
+  for(const [date,text] of Object.entries(old.notes||{})){
+    if(text){notes[date]=text;await setDoc(doc(db,"users",uid,"notes",date),{text});}
+  }
+  await writeWeekly();
+  toast("Brought your prototype entries along 🌿");
+}
+
+async function loadFamily(){
+  family=[];
+  if(!circle) return;
+  const wk=weekId();
+  for(const uid of circle.memberIds){
+    if(uid===me.uid) continue;
+    try{
+      const prof=(await getDoc(doc(db,"users",uid))).data();
+      if(!prof) continue;
+      const hSnap=await getDocs(collection(db,"users",uid,"habits"));
+      const shared=hSnap.docs.map(d=>({id:d.id,...d.data()}))
+        .filter(h=>!h.archived&&h.visibility!=="private");
+      const wSnap=await getDoc(doc(db,"users",uid,"weekly",wk)).catch(()=>null);
+      const counts=wSnap&&wSnap.exists()?wSnap.data().counts||{}:{};
+      family.push({uid,name:prof.name,
+        shared:shared.map(h=>({habit:h,
+          weekText:counts[h.id]?counts[h.id].done+" of "+counts[h.id].logged+" ticked this week"
+                                :"nothing ticked yet this week"}))});
+    }catch(e){console.warn("family load",e);}
+  }
+}
+
+window.doAuth=async function(){
+  if(busy)return;
+  const username=$("username").value.trim().toLowerCase();
+  const password=$("password").value;
+  if(!/^[a-z0-9_.-]{3,24}$/.test(username)){toast("Username: 3–24 letters, numbers, _ . -");return;}
+  if(password.length<8){toast("Password needs 8+ characters — a short phrase works");return;}
+  busy=true;render();
+  try{
+    if(authMode==="signup"){
+      const name=$("name").value.trim();
+      const invite=$("invite").value.trim();
+      if(!name){toast("Add your name first ~");busy=false;render();return;}
+      const taken=await getDoc(doc(db,"usernames",username));
+      if(taken.exists()){toast("That username is taken — try another");busy=false;render();return;}
+      sessionStorage.setItem("tickit.pending",JSON.stringify({name,username,invite}));
+      await createUserWithEmailAndPassword(auth,usernameEmail(username),password);
+    }else{
+      await signInWithEmailAndPassword(auth,usernameEmail(username),password);
+    }
+  }catch(e){
+    console.error(e);
+    const m={"auth/email-already-in-use":"That username is taken — try signing in",
+      "auth/invalid-credential":"Username or password doesn't match",
+      "auth/user-not-found":"No account with that username yet",
+      "auth/wrong-password":"Username or password doesn't match",
+      "auth/too-many-requests":"Too many tries — wait a bit and retry",
+      "auth/network-request-failed":"No connection — check internet and retry"}[e.code]
+      ||"Something went wrong — please retry";
+    toast(m);
+  }
+  busy=false;render();
+};
+window.setAuthMode=m=>{authMode=m;render();};
+window.doSignOut=async()=>{await signOut(auth);view="today";toast("Signed out — see you tomorrow 🌿");};
+
+/* ---------------- writes ---------------- */
+async function writeWeekly(){
+  if(!me)return;
+  const wk=weekId();const start=new Date(wk+"T00:00:00");
+  const counts={};
+  for(const h of activeHabits()){
+    let logged=0,done=0;
+    for(let i=0;i<7;i++){const d=new Date(start);d.setDate(d.getDate()+i);
+      const v=entry(h.id,iso(d));
+      if(v!==undefined){logged++;if(v===2||v===3||v==="rest")done++;}}
+    counts[h.id]={done,logged};
+  }
+  await setDoc(doc(db,"users",me.uid,"weekly",wk),{counts,updatedAt:serverTimestamp()})
+    .catch(e=>console.warn(e));
+}
+async function setEntry(habitId,date,val){
+  if(!entries[habitId])entries[habitId]={};
+  if(val===null)delete entries[habitId][date];else entries[habitId][date]=val;
+  render();
+  const ref=doc(db,"users",me.uid,"entries",habitId+"_"+date);
+  try{
+    if(val===null)await deleteDoc(ref);
+    else await setDoc(ref,{habitId,date,score:val});
+    await writeWeekly();
+  }catch(e){console.error(e);toast("Saved on screen — will sync when online");}
+}
+
+/* ---------------- render ---------------- */
+function header(){return `<div class="logo">tick<span class="tick">✓</span>it</div>
+  <div class="tagline">small promises, ticked daily ~</div>`;}
 function nav(){
   const tabs=[["today","today"],["month","my month"],["family","family"],["me","me"]];
   return `<nav>${tabs.map(([id,label])=>`<button class="${view===id?"sel":""}" onclick="go('${id}')">${label}</button>`).join("")}</nav>`;
 }
-function go(v){view=v;render();window.scrollTo(0,0);}
+window.go=v=>{view=v;render();window.scrollTo(0,0);
+  if(v==="family")loadFamily().then(render);};
 
 function render(){
-  const app=document.getElementById("app");
-  if(!state.user){app.innerHTML=welcomeHTML();return;}
-  if(state.habits.length===0){app.innerHTML=pickerHTML();return;}
-  let body="";
-  if(view==="today")body=todayHTML();
-  else if(view==="month")body=monthHTML();
-  else if(view==="family")body=familyHTML();
-  else body=meHTML();
+  const app=$("app");if(!app)return;
+  if(loading){app.innerHTML=header()+`<h1>opening your journal…</h1><p class="sub">one moment 🌿</p>`;return;}
+  if(!me){app.innerHTML=welcomeHTML();return;}
+  if(habits.length===0){app.innerHTML=pickerHTML();return;}
+  let body=view==="today"?todayHTML():view==="month"?monthHTML():
+           view==="family"?familyHTML():meHTML();
   app.innerHTML=header()+body+nav();
 }
 
-/* ---------- welcome / prototype login ---------- */
 function welcomeHTML(){
+  const signup=authMode==="signup";
   return `${header()}
   <h1>hi, welcome to your<br>little journal</h1>
   <p class="sub">Log your small promises in ten seconds, watch your month turn green, and let family cheer you on — gently.</p>
   <div class="card">
-    <label for="name">your name</label>
-    <input id="name" autocomplete="name" placeholder="Shatakshi">
+    ${signup?`<label for="name">your name</label>
+    <input id="name" autocomplete="name" placeholder="Shatakshi">`:""}
     <label for="username">username</label>
-    <input id="username" autocomplete="username" placeholder="shatakshi">
+    <input id="username" autocomplete="username" autocapitalize="none" placeholder="shatakshi">
     <label for="password">password</label>
-    <input id="password" type="password" autocomplete="new-password" placeholder="a simple passphrase">
-    <button class="btn wide" onclick="createUser()">start ticking →</button>
-    <p class="note">Prototype note: this demo saves only on this device and never stores your password. Real username + password accounts arrive with the Supabase step.</p>
+    <input id="password" type="password" autocomplete="${signup?"new-password":"current-password"}"
+      placeholder="a simple passphrase (8+ characters)">
+    ${signup?`<label for="invite">family invite code <span class="sub">(only if someone invited you)</span></label>
+    <input id="invite" autocapitalize="none" placeholder="leave empty to start your own circle">`:""}
+    <button class="btn wide" onclick="doAuth()" ${busy?"disabled":""}>
+      ${busy?"one moment…":signup?"start ticking →":"open my journal →"}</button>
+    <p class="note">${signup
+      ?`Already have an account? <a href="#" onclick="setAuthMode('signin');return false">Sign in</a>`
+      :`New here? <a href="#" onclick="setAuthMode('signup');return false">Create your account</a>`}</p>
+    <p class="note">You'll stay signed in on this device, so daily logging is just tap, tap, done.</p>
   </div>
   <p class="note">Private by default. Family sees only what you choose. Notes are always only yours.</p>`;
-}
-function createUser(){
-  const name=document.getElementById("name").value.trim();
-  const username=document.getElementById("username").value.trim();
-  if(!name||!username){toast("Add your name and a username first ~");return;}
-  state.user={name,username};save();render();
 }
 
 /* ---------- habit picker ---------- */
 function pickerHTML(){
   return `${header()}
-  <h1>what are your<br>small promises, ${esc(state.user.name.split(" ")[0])}?</h1>
+  <h1>what are your<br>small promises, ${esc(me.name.split(" ")[0])}?</h1>
   <p class="sub">Pick a few to start — 3 to 5 is plenty. One by one, not everything at once. You can change these anytime.</p>
   <div class="templates" style="margin-top:14px">
     ${TEMPLATES.map(t=>`<button class="tpl ${picked.has(t.id)?"sel":""}" onclick="togglePick('${t.id}')">
@@ -207,41 +386,44 @@ function pickerHTML(){
     <label for="custom">or add your own promise</label>
     <div class="row"><input id="custom" placeholder="e.g. call mom">
     <button class="btn secondary" style="flex:0 0 auto" onclick="addCustomPick()">add</button></div>
-    <div id="customList" class="note"></div>
+    <div id="customList" class="note">${customPicks.length?"Added: "+esc(customPicks.join(", ")):""}</div>
   </div>
   <button class="btn wide" onclick="finishPicking()">these are my promises →</button>`;
 }
-let customPicks=[];
-function togglePick(id){picked.has(id)?picked.delete(id):picked.add(id);render();}
-function addCustomPick(){
-  const el=document.getElementById("custom");const name=el.value.trim();if(!name)return;
-  customPicks.push(name);el.value="";
-  document.getElementById("customList").textContent="Added: "+customPicks.join(", ");
-}
-function finishPicking(){
+window.togglePick=id=>{picked.has(id)?picked.delete(id):picked.add(id);render();};
+window.addCustomPick=()=>{const el=$("custom");const name=el.value.trim();if(!name)return;
+  customPicks.push(name);render();};
+window.finishPicking=async()=>{
   const chosen=TEMPLATES.filter(t=>picked.has(t.id));
   if(chosen.length+customPicks.length===0){toast("Pick at least one small promise ~");return;}
-  state.habits=chosen.map(t=>({id:t.id+"-"+Date.now(),name:t.name,icon:t.icon,labels:t.labels,rest:!!t.rest,visibility:"private",archived:false}));
-  customPicks.forEach((name,i)=>state.habits.push({id:"custom-"+Date.now()+"-"+i,name,icon:"✿",
-    labels:["Missed","A little","Mostly","Done"],rest:false,visibility:"private",archived:false}));
-  save();view="today";render();toast("Your journal is ready 🌿");
-}
+  const stamp=Date.now();
+  habits=chosen.map((t,i)=>({id:t.id+"-"+stamp+"-"+i,name:t.name,icon:t.icon,labels:t.labels,
+    rest:!!t.rest,visibility:"private",archived:false,order:i}));
+  customPicks.forEach((name,i)=>habits.push({id:"custom-"+stamp+"-"+i,name,icon:"✿",
+    labels:["Missed","A little","Mostly","Done"],rest:false,visibility:"private",
+    archived:false,order:habits.length}));
+  render();
+  for(const h of habits)await setDoc(doc(db,"users",me.uid,"habits",h.id),h).catch(console.error);
+  await writeWeekly();
+  view="today";render();toast("Your journal is ready 🌿");
+};
 
 /* ---------- today ---------- */
 function todayHTML(){
-  const habits=activeHabits();const date=todayISO();
-  const done=habits.filter(h=>entry(h.id,date)!==undefined).length;
-  const pct=habits.length?Math.round(done/habits.length*100):0;
+  const hs=activeHabits();const date=todayISO();
+  const done=hs.filter(h=>entry(h.id,date)!==undefined).length;
+  const pct=hs.length?Math.round(done/hs.length*100):0;
   const nice=new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"});
-  return `<h1>hi ${esc(state.user.name.split(" ")[0])}!</h1>
-  <p class="sub">${nice} · ${habits.length} small promise${habits.length===1?"":"s"}</p>
+  return `<h1>hi ${esc(me.name.split(" ")[0])}!</h1>
+  <p class="sub">${nice} · ${hs.length} small promise${hs.length===1?"":"s"}
+  ${cheersReceived?` · ♡ ${cheersReceived} cheer${cheersReceived===1?"":"s"} this week`:""}</p>
   <div class="card"><div class="row" style="margin-bottom:8px">
-    <span>${done} of ${habits.length} ticked ${done===habits.length&&habits.length?"— all done, quietly proud 🌿":""}</span>
+    <span>${done} of ${hs.length} ticked ${done===hs.length&&hs.length?"— all done, quietly proud 🌿":""}</span>
     <span style="text-align:right" class="sub">${pct}%</span></div>
     <div class="progress"><div style="width:${pct}%"></div></div></div>
-  ${habits.map(h=>habitCardHTML(h,date)).join("")}
+  ${hs.map(h=>habitCardHTML(h,date)).join("")}
   <div class="card"><label for="note" style="margin-top:0">a line about today <span class="sticker">only me</span></label>
-    <textarea id="note" rows="2" placeholder="optional, always private…" onchange="saveNote(this.value)">${esc(state.notes[date]||"")}</textarea></div>
+    <textarea id="note" rows="2" placeholder="optional, always private…" onchange="saveNote(this.value)">${esc(notes[date]||"")}</textarea></div>
   <p class="note">Mostly counts. A light-green day is information, not failure.</p>`;
 }
 function habitCardHTML(h,date){
@@ -255,12 +437,13 @@ function habitCardHTML(h,date){
     ${h.rest?`<button class="opt rest ${val==="rest"?"sel":""}" onclick="logScore('${h.id}','rest')">rest day — part of the plan</button>`:""}
   </div>`;
 }
-function logScore(habitId,val){
+window.logScore=(habitId,val)=>{
   const date=todayISO();
   setEntry(habitId,date,entry(habitId,date)===val?null:val);
-  render();
-}
-function saveNote(v){state.notes[todayISO()]=v;save();toast("Saved — only you can see this");}
+};
+window.saveNote=async v=>{const date=todayISO();notes[date]=v;
+  await setDoc(doc(db,"users",me.uid,"notes",date),{text:v}).catch(console.error);
+  toast("Saved — only you can see this");};
 
 /* ---------- month ---------- */
 function monthHTML(){
@@ -271,7 +454,7 @@ function monthHTML(){
   <p class="sub">Tap a day to fix or fill it. Darker green, better day.</p>
   ${activeHabits().map(h=>calendarHTML(h,y,m)).join("")}`;
 }
-function moveMonth(d){monthCursor.setMonth(monthCursor.getMonth()+d);render();}
+window.moveMonth=d=>{monthCursor.setMonth(monthCursor.getMonth()+d);render();};
 function calendarHTML(h,y,m){
   const first=new Date(y,m,1);const days=new Date(y,m+1,0).getDate();
   const lead=(first.getDay()+6)%7;const today=todayISO();
@@ -295,44 +478,50 @@ function calendarHTML(h,y,m){
       <div class="stat"><b>${pct}%</b>mostly or better</div>
     </div></div>`;
 }
-function cycleDay(habitId,date){
+window.cycleDay=(habitId,date)=>{
   if(date>todayISO()){toast("That day hasn't happened yet ~");return;}
-  const habit=state.habits.find(h=>h.id===habitId);
+  const habit=habits.find(h=>h.id===habitId);
   const order=habit&&habit.rest?[3,2,1,0,"rest",null]:[3,2,1,0,null];
   const cur=entry(habitId,date);
   const next=order[(order.indexOf(cur===undefined?null:cur)+1)%order.length];
-  setEntry(habitId,date,next);render();
-}
+  setEntry(habitId,date,next);
+};
 
 /* ---------- family ---------- */
 function familyHTML(){
   const shared=activeHabits().filter(h=>h.visibility!=="private");
   return `<h1>family circle</h1>
-  <p class="sub">Only shared summaries appear here. Notes and private habits never leave you. No leaderboard, just cheers.</p>
+  <p class="sub">${circle?esc(circle.name):""} · only shared summaries appear here.
+  Notes and private habits never leave you. No leaderboard, just cheers.</p>
   <div class="card"><div class="habit-name">what family sees from you</div>
     ${shared.length?shared.map(h=>`<p>🌿 ${esc(h.name)} — ${VIS[h.visibility]}</p>`).join("")
       :`<p class="sub">Nothing yet — every habit is "only me". Change that anytime in the me tab.</p>`}
   </div>
-  <h2>your people <span class="sticker">sample</span></h2>
-  ${SAMPLE_FAMILY.map(p=>{
-    const cheers=(state.cheers[p.id]||0)+p.cheers;
-    return `<div class="card member"><span class="avatar">${p.name[0]}</span>
-      <div><div class="habit-name">${p.name}</div>
-      <div class="vis">${p.habit} · ${p.week}</div>
-      <div class="vis">${cheers} cheer${cheers===1?"":"s"} this week</div></div>
-      <button class="btn secondary cheer" onclick="cheer('${p.id}','${p.name}')">♡ cheer</button></div>`;
-  }).join("")}
-  <p class="note">Sample family for the prototype — real circles arrive with accounts + invites, so mom, dad, brother and your husband each get their own journal.</p>`;
+  ${circle?`<div class="card"><div class="habit-name">invite your people</div>
+    <p class="sub">Share this code; they enter it when creating their account:</p>
+    <p style="font-family:Caveat,cursive;font-size:36px;margin:4px 0">${esc(circle.inviteCode)}</p></div>`:""}
+  <h2>your people</h2>
+  ${family.length?family.map(p=>`<div class="card member"><span class="avatar">${esc(p.name[0]||"?")}</span>
+      <div><div class="habit-name">${esc(p.name)}</div>
+      ${p.shared.length?p.shared.map(s=>`<div class="vis">${s.habit.icon} ${esc(s.habit.name)} · ${s.weekText}</div>`).join("")
+        :`<div class="vis">keeping things private for now</div>`}</div>
+      <button class="btn secondary cheer" onclick="cheer('${p.uid}','${esc(p.name)}')">♡ cheer</button></div>`).join("")
+    :`<div class="card"><p class="sub">Just you so far. Invite mom, dad, brother, your husband —
+      each gets their own journal and their own promises.</p></div>`}
+  <p class="note">Cheers are gentle — one tap, no comments, no pressure.</p>`;
 }
-function cheer(id,name){
-  state.cheers[id]=(state.cheers[id]||0)+1;save();render();
-  toast("Cheer sent to "+name+" ♡");
-}
+window.cheer=async(uid,name)=>{
+  try{
+    await addDoc(collection(db,"cheers"),{fromUid:me.uid,toUid:uid,preset:"♡",
+      week:weekId(),createdAt:serverTimestamp()});
+    toast("Cheer sent to "+name+" ♡");
+  }catch(e){console.error(e);toast("Couldn't send cheer — retry when online");}
+};
 
 /* ---------- me ---------- */
 function meHTML(){
   return `<h1>me</h1>
-  <p class="sub">${esc(state.user.name)} · @${esc(state.user.username)}</p>
+  <p class="sub">${esc(me.name)} · @${esc(me.username)}${circle?" · "+esc(circle.name):""}</p>
   <h2>my promises</h2>
   ${activeHabits().map(h=>`<div class="card">
     <div class="habit-head"><span class="icon">${h.icon}</span><div class="habit-name">${esc(h.name)}</div></div>
@@ -347,29 +536,37 @@ function meHTML(){
     <button class="btn" style="flex:0 0 auto" onclick="addHabit()">add</button></div></div>
   <h2>your data</h2>
   <div class="card">
-    <p class="sub">Your entries are yours. Export them anytime; upgrades will never wipe your history.</p>
+    <p class="sub">Your entries are yours, stored safely in the cloud and synced across devices.
+    Export them anytime; upgrades will never wipe your history.</p>
     <div class="row"><button class="btn secondary" onclick="exportData()">export JSON</button>
-    <button class="btn secondary" onclick="resetDemo()">reset prototype</button></div>
+    <button class="btn secondary" onclick="doSignOut()">sign out</button></div>
   </div>`;
 }
-function setVis(id,v){const h=state.habits.find(x=>x.id===id);if(h){h.visibility=v;save();toast("Visibility updated");render();}}
-function archiveHabit(id){const h=state.habits.find(x=>x.id===id);if(h){h.archived=true;save();render();toast("Archived — history kept safe");}}
-function addHabit(){
-  const el=document.getElementById("newHabit");const name=el.value.trim();if(!name)return;
-  state.habits.push({id:"custom-"+Date.now(),name,icon:"✿",labels:["Missed","A little","Mostly","Done"],rest:false,visibility:"private",archived:false});
-  save();render();toast("Promise added 🌿");
-}
-function exportData(){
-  const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
+window.setVis=async(id,v)=>{const h=habits.find(x=>x.id===id);if(!h)return;
+  h.visibility=v;render();
+  await updateDoc(doc(db,"users",me.uid,"habits",id),{visibility:v}).catch(console.error);
+  toast("Visibility updated");};
+window.archiveHabit=async id=>{const h=habits.find(x=>x.id===id);if(!h)return;
+  h.archived=true;render();
+  await updateDoc(doc(db,"users",me.uid,"habits",id),{archived:true}).catch(console.error);
+  toast("Archived — history kept safe");};
+window.addHabit=async()=>{
+  const el=$("newHabit");const name=el.value.trim();if(!name)return;
+  const h={id:"custom-"+Date.now(),name,icon:"✿",labels:["Missed","A little","Mostly","Done"],
+    rest:false,visibility:"private",archived:false,order:habits.length};
+  habits.push(h);render();
+  await setDoc(doc(db,"users",me.uid,"habits",h.id),h).catch(console.error);
+  toast("Promise added 🌿");
+};
+window.exportData=()=>{
+  const data={version:2,exportedAt:new Date().toISOString(),
+    user:{name:me.name,username:me.username},habits,entries,notes};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);
   a.download="tickit-export.json";a.click();URL.revokeObjectURL(a.href);
-}
-function resetDemo(){
-  if(confirm("Reset the prototype on this device? Exported data stays yours.")){
-    localStorage.removeItem(KEY);state=load();view="today";picked=new Set(["sleep","steps","gym","food"]);customPicks=[];render();
-  }
-}
+};
 render();
+
 </script>
 </body>
 </html>
