@@ -147,6 +147,7 @@ let notes={};           // date -> text (private)
 let family=[];          // [{uid,name,shared:[{habit,weekText}]}]
 let cheersReceived=0;
 let view="today", authMode="signup", busy=false, loading=true;
+let formDraft={name:"",username:"",invite:""};
 let monthCursor=new Date(); monthCursor.setDate(1);
 let picked=new Set(["sleep","steps","gym","food"]), customPicks=[];
 
@@ -269,14 +270,15 @@ window.doAuth=async function(){
   if(busy)return;
   const username=$("username").value.trim().toLowerCase();
   const password=$("password").value;
+  const name=authMode==="signup"?$("name").value.trim():"";
+  const invite=authMode==="signup"?$("invite").value.trim():"";
+  if(authMode==="signup"&&!name){toast("Add your name first ~");return;}
   if(!/^[a-z0-9_.-]{3,24}$/.test(username)){toast("Username: 3–24 letters, numbers, _ . -");return;}
   if(password.length<8){toast("Password needs 8+ characters — a short phrase works");return;}
+  formDraft={name,username,invite};
   busy=true;render();
   try{
     if(authMode==="signup"){
-      const name=$("name").value.trim();
-      const invite=$("invite").value.trim();
-      if(!name){toast("Add your name first ~");busy=false;render();return;}
       const taken=await getDoc(doc(db,"usernames",username));
       if(taken.exists()){toast("That username is taken — try another");busy=false;render();return;}
       sessionStorage.setItem("tickit.pending",JSON.stringify({name,username,invite}));
@@ -354,14 +356,14 @@ function welcomeHTML(){
   <p class="sub">Log your small promises in ten seconds, watch your month turn green, and let family cheer you on — gently.</p>
   <div class="card">
     ${signup?`<label for="name">your name</label>
-    <input id="name" autocomplete="name" placeholder="Shatakshi">`:""}
+    <input id="name" autocomplete="name" placeholder="e.g. Priya" value="${esc(formDraft.name)}">`:""}
     <label for="username">username</label>
-    <input id="username" autocomplete="username" autocapitalize="none" placeholder="shatakshi">
+    <input id="username" autocomplete="username" autocapitalize="none" placeholder="e.g. priya" value="${esc(formDraft.username)}">
     <label for="password">password</label>
     <input id="password" type="password" autocomplete="${signup?"new-password":"current-password"}"
       placeholder="a simple passphrase (8+ characters)">
     ${signup?`<label for="invite">family invite code <span class="sub">(only if someone invited you)</span></label>
-    <input id="invite" autocapitalize="none" placeholder="leave empty to start your own circle">`:""}
+    <input id="invite" autocapitalize="none" placeholder="leave empty to start your own circle" value="${esc(formDraft.invite)}">`:""}
     <button class="btn wide" onclick="doAuth()" ${busy?"disabled":""}>
       ${busy?"one moment…":signup?"start ticking →":"open my journal →"}</button>
     <p class="note">${signup
